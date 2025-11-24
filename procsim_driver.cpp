@@ -5,13 +5,14 @@
 #include <unistd.h>
 #include "procsim.hpp"
 
-FILE* inFile = stdin;
+FILE *inFile = stdin;
 
-void print_help_and_exit(void) {
+void print_help_and_exit(void)
+{
     printf("procsim [OPTIONS]\n");
     printf("  -j k0\t\tNumber of k0 FUs\n");
     printf("  -k k1\t\tNumber of k1 FUs\n");
-    printf("  -l k2\t\tNumber of k2 FUs\n");   
+    printf("  -l k2\t\tNumber of k2 FUs\n");
     printf("  -f N\t\tNumber of instructions to fetch\n");
     printf("  -r R\t\tNumber of result buses\n");
     printf("  -i traces/file.trace\n");
@@ -24,28 +25,31 @@ void print_help_and_exit(void) {
 //
 //  returns true if an instruction was read successfully
 //
-bool read_instruction(proc_inst_t* p_inst)
+bool read_instruction(proc_inst_t *p_inst)
 {
     int ret;
-    
+
     if (p_inst == NULL)
     {
         fprintf(stderr, "Fetch requires a valid pointer to populate\n");
         return false;
     }
-    
-    ret = fscanf(stdin, "%x %d %d %d %d\n", &p_inst->instruction_address,
-                 &p_inst->op_code, &p_inst->dest_reg, &p_inst->src_reg[0], &p_inst->src_reg[1]); 
-    if (ret != 5) {
+
+    // TODO: change inFile to stdin when submitting to gradescope
+    ret = fscanf(inFile, "%x %d %d %d %d\n", &p_inst->instruction_address,
+                 &p_inst->op_code, &p_inst->dest_reg, &p_inst->src_reg[0], &p_inst->src_reg[1]);
+    if (ret != 5)
+    {
         return false;
     }
-    
+
     return true;
 }
 
-void print_statistics(proc_stats_t* p_stats);
+void print_statistics(proc_stats_t *p_stats);
 
-int main(int argc, char* argv[]) {
+int main(int argc, char *argv[])
+{
     int opt;
     uint64_t f = DEFAULT_F;
     uint64_t k0 = DEFAULT_K0;
@@ -53,9 +57,11 @@ int main(int argc, char* argv[]) {
     uint64_t k2 = DEFAULT_K2;
     uint64_t r = DEFAULT_R;
 
-    /* Read arguments */ 
-    while(-1 != (opt = getopt(argc, argv, "r:i:j:k:l:f:h"))) {
-        switch(opt) {
+    /* Read arguments */
+    while (-1 != (opt = getopt(argc, argv, "r:i:j:k:l:f:h")))
+    {
+        switch (opt)
+        {
         case 'r':
             r = atoi(optarg);
             break;
@@ -92,7 +98,7 @@ int main(int argc, char* argv[]) {
     printf("k0: %" PRIu64 "\n", k0);
     printf("k1: %" PRIu64 "\n", k1);
     printf("k2: %" PRIu64 "\n", k2);
-    printf("F: %"  PRIu64 "\n", f);
+    printf("F: %" PRIu64 "\n", f);
     printf("\n");
 
     /* Setup the processor */
@@ -111,18 +117,18 @@ int main(int argc, char* argv[]) {
     // Comment this out when submitting to gradescope
     print_statistics(&stats);
 
-    printf("%lu\n",stats.cycle_count);
+    printf("%lu\n", stats.cycle_count);
 
     return 0;
 }
 
-void print_statistics(proc_stats_t* p_stats) {
+void print_statistics(proc_stats_t *p_stats)
+{
     printf("Processor stats:\n");
-	printf("Total instructions: %lu\n", p_stats->retired_instruction);
-        printf("Avg Dispatch queue size: %f\n", p_stats->avg_disp_size);
-        printf("Maximum Dispatch queue size: %lu\n", p_stats->max_disp_size);
-        printf("Avg inst fired per cycle: %f\n", p_stats->avg_inst_fired);
-	printf("Avg inst retired per cycle: %f\n", p_stats->avg_inst_retired);
-	printf("Total run time (cycles): %lu\n", p_stats->cycle_count);
+    printf("Total instructions: %lu\n", p_stats->retired_instruction);
+    printf("Avg Dispatch queue size: %f\n", p_stats->avg_disp_size);
+    printf("Maximum Dispatch queue size: %lu\n", p_stats->max_disp_size);
+    printf("Avg inst fired per cycle: %f\n", p_stats->avg_inst_fired);
+    printf("Avg inst retired per cycle: %f\n", p_stats->avg_inst_retired);
+    printf("Total run time (cycles): %lu\n", p_stats->cycle_count);
 }
-

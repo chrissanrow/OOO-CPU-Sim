@@ -3,6 +3,8 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <vector>
+#include <queue>
 
 #define DEFAULT_K0 1
 #define DEFAULT_K1 2
@@ -10,15 +12,34 @@
 #define DEFAULT_R 8
 #define DEFAULT_F 4
 
+enum stage
+{
+    STAGE_FETCH,
+    STAGE_DISPATCH,
+    STAGE_SCHEDULE,
+    STAGE_EXECUTE,
+    STAGE_RETIRE
+};
+
 typedef struct _proc_inst_t
 {
     uint32_t instruction_address;
     int32_t op_code;
     int32_t src_reg[2];
     int32_t dest_reg;
-    
+
+    uint32_t tag;
+    uint32_t fetch_cycle;
+    uint32_t dispatch_cycle;
+    uint32_t schedule_cycle;
+    uint32_t execute_cycle;
+    uint32_t retire_cycle;
+
+    bool ready_src[2];
+    stage current_stage;
+
     // You may introduce other fields as needed
-    
+
 } proc_inst_t;
 
 typedef struct _proc_stats_t
@@ -31,10 +52,38 @@ typedef struct _proc_stats_t
     unsigned long cycle_count;
 } proc_stats_t;
 
-bool read_instruction(proc_inst_t* p_inst);
+bool read_instruction(proc_inst_t *p_inst);
 
 void setup_proc(uint64_t r, uint64_t k0, uint64_t k1, uint64_t k2, uint64_t f);
-void run_proc(proc_stats_t* p_stats);
-void complete_proc(proc_stats_t* p_stats);
+void run_proc(proc_stats_t *p_stats);
+void complete_proc(proc_stats_t *p_stats);
+
+class Processor
+{
+public:
+    Processor(uint64_t r, uint64_t k0, uint64_t k1, uint64_t k2, uint64_t f);
+    ~Processor();
+
+    inline void inc_clock_cycle() { m_clock_cycle++; }
+
+    // TODO: change fetch back to void
+    void fetch();
+    void dispatch();
+    bool schedule();
+    bool execute();
+    void retire();
+
+private:
+    uint64_t m_r, m_k0, m_k1, m_k2, m_f;
+    uint64_t m_clock_cycle;
+    std::queue<proc_inst_t> m_fetch_queue;
+    std::queue<proc_inst_t> m_dispatch_queue;
+    std::vector<proc_inst_t> m_RS;
+
+    std::vector<bool> m_reg_file;
+    bool m_fu_ready[3];
+
+    uint32_t m_next_tag;
+};
 
 #endif /* PROCSIM_HPP */
