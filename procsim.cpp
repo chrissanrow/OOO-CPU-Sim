@@ -40,13 +40,12 @@ void run_proc(proc_stats_t *p_stats)
         cpu->inc_clock_cycle();
         /*
         cpu->retire();
-        cpu->execute();
         */
-
-        if (!cpu->schedule())
+        if (!cpu->execute())
         {
             break;
         }
+        cpu->schedule();
         cpu->dispatch();
         cpu->fetch();
     }
@@ -69,10 +68,10 @@ Processor::Processor(uint64_t r, uint64_t k0, uint64_t k1, uint64_t k2, uint64_t
     : m_r(r), m_k0(k0), m_k1(k1), m_k2(k2), m_f(f), m_clock_cycle(0), m_next_tag(1)
 {
     m_RS.reserve(2 * (m_k0 + m_k1 + m_k2));
-    m_reg_file.resize(128, false);
-    m_fu_ready[0] = true;
-    m_fu_ready[1] = true;
-    m_fu_ready[2] = true;
+    m_reg_file.resize(128, true);
+    m_fu_ready[0] = m_k0;
+    m_fu_ready[1] = m_k1;
+    m_fu_ready[2] = m_k2;
 }
 
 Processor::~Processor()
@@ -89,6 +88,7 @@ void Processor::fetch()
             inst->fetch_cycle = m_clock_cycle;
             inst->tag = m_next_tag++;
             inst->current_stage = STAGE_FETCH;
+
             if (DEBUG_MODE)
             {
                 m_instructions.push_back(inst);
@@ -104,10 +104,6 @@ void Processor::fetch()
 
 void Processor::dispatch()
 {
-    if (m_fetch_queue.empty() && m_clock_cycle > 1)
-    {
-        return;
-    }
     while (!m_fetch_queue.empty())
     {
         auto inst = m_fetch_queue.front();
@@ -121,25 +117,13 @@ void Processor::dispatch()
             {
                 std::cout << m_clock_cycle - 1 << "\tFETCHED\t" << inst->tag << std::endl;
             }
-            std::cout << m_clock_cycle << "\tDISPATCHED\t" << inst->tag << std::endl;
         }
     }
     return;
 }
 
-bool Processor::schedule()
+void Processor::schedule()
 {
-    // TODO: remove early break after execute and retire are implemented
-    if (m_RS.size() == 2 * (m_k0 + m_k1 + m_k2))
-    {
-        return false;
-    }
-
-    if (m_dispatch_queue.empty() && m_RS.empty() && m_clock_cycle > 2)
-    {
-        return false;
-    }
-
     // schedule as many instructions as possible or until RS is full
     while (!m_dispatch_queue.empty() && m_RS.size() < 2 * (m_k0 + m_k1 + m_k2))
     {
@@ -156,25 +140,61 @@ bool Processor::schedule()
             }
         }
     }
-    return true;
 }
 
 bool Processor::execute()
 {
-    // traverse RS and find as many instructions to execute as possible (limited by FU/data deps)
+    // TODO: remove early exit once retire is implemented
+
+    if (m_RS.size() == m_executing.size() && m_clock_cycle > 3)
+    {
+        return false;
+    }
+
+    // traverse RS (tag ascending order)
+    // find as many instructions to execute as possible (limited by FU/data deps)
     for (const auto &inst : m_RS)
     {
+        // exit early if all FU are busy
+        if (!m_fu_ready[0] && !m_fu_ready[1] && !m_fu_ready[2])
+        {
+            break;
+        }
+
+        // skip over if already executing
+        if (inst->current_stage == STAGE_EXECUTE)
+        {
+            continue;
+        }
+
         // check if instruction can be executed
-        if (m_fu_ready[inst->op_code] && m_reg_file[inst->src_reg[0]] && m_reg_file[inst->src_reg[1]])
+        bool reg_independent = (inst->src_reg[0] == -1 || m_reg_file[inst->src_reg[0]]) && (inst->src_reg[1] == -1 || m_reg_file[inst->src_reg[1]]);
+        bool fu_independent = inst->op_code != -1 && (m_fu_ready[inst->op_code] > 0);
+        bool independent = fu_independent && reg_independent;
+        if (independent)
         {
             // mark FU as busy
-            m_fu_ready[inst->op_code] = false;
+            if (inst->op_code != -1)
+            {
+                m_fu_ready[inst->op_code]--;
+            }
+            else
+            {
+                m_fu_ready[1]--; // default to k1 FU
+            }
+
             // mark dest reg as being written to
-            m_reg_file[inst->dest_reg] = false;
+            if (inst->dest_reg != -1)
+            {
+                m_reg_file[inst->dest_reg] = false;
+            }
+
             // set execute cycle
             inst->execute_cycle = m_clock_cycle;
             inst->current_stage = STAGE_EXECUTE;
+
             // move instruction to executing queue
+            // don't remove from RS until instruction is retired
             m_executing.push(inst);
             if (DEBUG_MODE)
             {
@@ -185,5 +205,6 @@ bool Processor::execute()
             }
         }
     }
-    return {};
+
+    return true;
 }

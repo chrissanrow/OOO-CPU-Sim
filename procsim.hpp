@@ -68,7 +68,7 @@ public:
     // TODO: change fetch back to void
     void fetch();
     void dispatch();
-    bool schedule();
+    void schedule();
     bool execute();
     void retire();
 
@@ -82,8 +82,10 @@ private:
     std::vector<std::shared_ptr<proc_inst_t>> m_RS;
     std::queue<std::shared_ptr<proc_inst_t>> m_executing;
 
+    // denotes whether each physical register is free
     std::vector<bool> m_reg_file;
-    bool m_fu_ready[3];
+    // number of available FU for each type
+    uint32_t m_fu_ready[3];
 
     uint32_t m_next_tag;
 };
