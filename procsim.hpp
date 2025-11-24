@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <vector>
 #include <queue>
+#include <memory>
 
 #define DEFAULT_K0 1
 #define DEFAULT_K1 2
@@ -34,8 +35,6 @@ typedef struct _proc_inst_t
     uint32_t schedule_cycle;
     uint32_t execute_cycle;
     uint32_t retire_cycle;
-
-    bool ready_src[2];
     stage current_stage;
 
     // You may introduce other fields as needed
@@ -76,9 +75,12 @@ public:
 private:
     uint64_t m_r, m_k0, m_k1, m_k2, m_f;
     uint64_t m_clock_cycle;
-    std::queue<proc_inst_t> m_fetch_queue;
-    std::queue<proc_inst_t> m_dispatch_queue;
-    std::vector<proc_inst_t> m_RS;
+
+    std::vector<std::shared_ptr<proc_inst_t>> m_instructions; // Only for debug mode
+    std::queue<std::shared_ptr<proc_inst_t>> m_fetch_queue;
+    std::queue<std::shared_ptr<proc_inst_t>> m_dispatch_queue;
+    std::vector<std::shared_ptr<proc_inst_t>> m_RS;
+    std::queue<std::shared_ptr<proc_inst_t>> m_executing;
 
     std::vector<bool> m_reg_file;
     bool m_fu_ready[3];

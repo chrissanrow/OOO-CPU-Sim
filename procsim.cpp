@@ -4,6 +4,7 @@
 #include <iostream>
 static std::unique_ptr<Processor> cpu = nullptr;
 static bool DEBUG_MODE = true;
+static bool LOG_MODE = true;
 
 /**
  * Subroutine for initializing the processor. You may add and initialize any global or heap
@@ -32,7 +33,7 @@ void run_proc(proc_stats_t *p_stats)
 {
     if (DEBUG_MODE)
     {
-        std::cout << "CYCLE    OPERATION    INSTRUCTION" << std::endl;
+        std::cout << "CYCLE\tOPERATION\tINSTRUCTION" << std::endl;
     }
     while (true)
     {
@@ -69,6 +70,9 @@ Processor::Processor(uint64_t r, uint64_t k0, uint64_t k1, uint64_t k2, uint64_t
 {
     m_RS.reserve(2 * (m_k0 + m_k1 + m_k2));
     m_reg_file.resize(128, false);
+    m_fu_ready[0] = true;
+    m_fu_ready[1] = true;
+    m_fu_ready[2] = true;
 }
 
 Processor::~Processor()
@@ -79,21 +83,20 @@ void Processor::fetch()
 {
     for (uint64_t i = 0; i < m_f; i++)
     {
-        proc_inst_t *inst = new proc_inst_t();
-        if (read_instruction(inst))
+        std::shared_ptr<proc_inst_t> inst(new proc_inst_t);
+        if (read_instruction(inst.get()))
         {
+            inst->fetch_cycle = m_clock_cycle;
+            inst->tag = m_next_tag++;
+            inst->current_stage = STAGE_FETCH;
             if (DEBUG_MODE)
             {
-                std::cout << m_clock_cycle << "    FETCHED     " << inst->instruction_address << std::endl;
+                m_instructions.push_back(inst);
             }
-            inst->fetch_cycle = m_clock_cycle;
-            inst->current_stage = STAGE_FETCH;
-            m_fetch_queue.push(*inst);
-            delete inst;
+            m_fetch_queue.push(inst);
         }
         else
         {
-            delete inst;
             return;
         }
     }
@@ -109,13 +112,16 @@ void Processor::dispatch()
     {
         auto inst = m_fetch_queue.front();
         m_fetch_queue.pop();
-        inst.dispatch_cycle = m_clock_cycle;
-        inst.current_stage = STAGE_DISPATCH;
-        inst.tag = m_next_tag++;
+        inst->dispatch_cycle = m_clock_cycle;
+        inst->current_stage = STAGE_DISPATCH;
         m_dispatch_queue.push(inst);
         if (DEBUG_MODE)
         {
-            std::cout << m_clock_cycle << "    DISPATCH     " << inst.tag << std::endl;
+            if (LOG_MODE)
+            {
+                std::cout << m_clock_cycle - 1 << "\tFETCHED\t" << inst->tag << std::endl;
+            }
+            std::cout << m_clock_cycle << "\tDISPATCHED\t" << inst->tag << std::endl;
         }
     }
     return;
@@ -139,12 +145,15 @@ bool Processor::schedule()
     {
         auto inst = m_dispatch_queue.front();
         m_dispatch_queue.pop();
-        inst.schedule_cycle = m_clock_cycle;
-        inst.current_stage = STAGE_SCHEDULE;
+        inst->schedule_cycle = m_clock_cycle;
+        inst->current_stage = STAGE_SCHEDULE;
         m_RS.push_back(inst);
         if (DEBUG_MODE)
         {
-            std::cout << m_clock_cycle << "    SCHEDULE     " << inst.tag << std::endl;
+            if (LOG_MODE)
+            {
+                std::cout << m_clock_cycle - 1 << "\tDISPATCHED\t" << inst->tag << std::endl;
+            }
         }
     }
     return true;
@@ -152,5 +161,29 @@ bool Processor::schedule()
 
 bool Processor::execute()
 {
-    return false;
+    // traverse RS and find as many instructions to execute as possible (limited by FU/data deps)
+    for (const auto &inst : m_RS)
+    {
+        // check if instruction can be executed
+        if (m_fu_ready[inst->op_code] && m_reg_file[inst->src_reg[0]] && m_reg_file[inst->src_reg[1]])
+        {
+            // mark FU as busy
+            m_fu_ready[inst->op_code] = false;
+            // mark dest reg as being written to
+            m_reg_file[inst->dest_reg] = false;
+            // set execute cycle
+            inst->execute_cycle = m_clock_cycle;
+            inst->current_stage = STAGE_EXECUTE;
+            // move instruction to executing queue
+            m_executing.push(inst);
+            if (DEBUG_MODE)
+            {
+                if (LOG_MODE)
+                {
+                    std::cout << m_clock_cycle - 1 << "\tSCHEDULED\t" << inst->tag << std::endl;
+                }
+            }
+        }
+    }
+    return {};
 }
