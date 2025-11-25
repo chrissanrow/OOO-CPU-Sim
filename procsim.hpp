@@ -25,9 +25,10 @@ enum stage
 
 struct reg_entry
 {
-    bool ready = true;
+    reg_entry() : ready(true), tag(-1) {}
+    bool ready;
     // owning tag for ROB tracking
-    uint32_t tag = -1;
+    uint32_t tag;
 };
 
 typedef struct _proc_inst_t
@@ -45,7 +46,9 @@ typedef struct _proc_inst_t
     uint32_t retire_cycle;
     stage current_stage;
 
-    reg_entry src_ready[2];
+    reg_entry src_ready[2] = {
+        reg_entry(),
+        reg_entry()};
 
     // You may introduce other fields as needed
 

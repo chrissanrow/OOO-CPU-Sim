@@ -156,6 +156,13 @@ void Processor::schedule()
             inst->src_ready[1] = reg_entry();
         }
 
+        // mark dest reg as not ready
+        if (inst->dest_reg != -1)
+        {
+            m_reg_file[inst->dest_reg].ready = false;
+            m_reg_file[inst->dest_reg].tag = inst->tag;
+        }
+
         m_RS.push_back(inst);
 
         if (DEBUG_MODE)
@@ -203,30 +210,6 @@ void Processor::execute()
             else
             {
                 m_fu_ready[1]--; // default to k1 FU
-            }
-
-            // mark dest reg as being written to (both in regfile and RS for later instructions)
-            if (inst->dest_reg != -1)
-            {
-                m_reg_file[inst->dest_reg].ready = false;
-                m_reg_file[inst->dest_reg].tag = inst->tag;
-                for (auto &rs_inst : m_RS)
-                {
-                    // skip earlier instructions and those already executing
-                    if (rs_inst->tag > inst->tag && rs_inst->current_stage == STAGE_SCHEDULE)
-                    {
-                        if (rs_inst->src_reg[0] == inst->dest_reg)
-                        {
-                            rs_inst->src_ready[0].ready = false;
-                            rs_inst->src_ready[0].tag = inst->tag;
-                        }
-                        if (rs_inst->src_reg[1] == inst->dest_reg)
-                        {
-                            rs_inst->src_ready[1].ready = false;
-                            rs_inst->src_ready[1].tag = inst->tag;
-                        }
-                    }
-                }
             }
 
             // set execute cycle
@@ -284,10 +267,14 @@ void Processor::complete()
             m_fu_ready[1]++; // default to k1 FU
         }
 
+        // only mark dest reg as ready if it hasn't been overwritten by a newer instruction
         if (instr->dest_reg != -1)
         {
-            m_reg_file[instr->dest_reg].ready = true;
-            m_reg_file[instr->dest_reg].tag = -1;
+            if (m_reg_file[instr->dest_reg].tag == instr->tag)
+            {
+                m_reg_file[instr->dest_reg].ready = true;
+                m_reg_file[instr->dest_reg].tag = -1;
+            }
         }
 
         m_to_retire.push_back(instr);
