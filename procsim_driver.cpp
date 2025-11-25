@@ -117,7 +117,7 @@ int main(int argc, char *argv[])
     // Comment this out when submitting to gradescope
     print_statistics(&stats);
 
-    printf("%lu\n", stats.cycle_count);
+    // printf("%lu\n", stats.cycle_count);
 
     return 0;
 }

@@ -23,6 +23,13 @@ enum stage
     STAGE_RETIRE
 };
 
+struct reg_entry
+{
+    bool ready = true;
+    // owning tag for ROB tracking
+    uint32_t tag = -1;
+};
+
 typedef struct _proc_inst_t
 {
     uint32_t instruction_address;
@@ -38,7 +45,7 @@ typedef struct _proc_inst_t
     uint32_t retire_cycle;
     stage current_stage;
 
-    bool src_ready[2] = {false, false};
+    reg_entry src_ready[2];
 
     // You may introduce other fields as needed
 
@@ -77,6 +84,7 @@ public:
     bool retire();
     // responsible for forwarding and deleting completed instructions to RS (end of half-cycle)
     void update_state();
+    void print_output();
 
 private:
     uint64_t m_r, m_k0, m_k1, m_k2, m_f;
@@ -102,7 +110,7 @@ private:
     std::vector<std::shared_ptr<proc_inst_t>> m_to_delete;
 
     // denotes whether each physical register is free
-    std::vector<bool> m_reg_file;
+    std::vector<reg_entry> m_reg_file;
     // number of available FU for each type
     uint32_t m_fu_ready[3];
 

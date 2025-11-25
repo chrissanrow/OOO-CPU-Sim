@@ -6,7 +6,7 @@
 
 static std::unique_ptr<Processor> cpu = nullptr;
 static bool DEBUG_MODE = true;
-static bool LOG_MODE = true;
+static bool LOG_MODE = false;
 
 /**
  * Subroutine for initializing the processor. You may add and initialize any global or heap
@@ -33,7 +33,7 @@ void setup_proc(uint64_t r, uint64_t k0, uint64_t k1, uint64_t k2, uint64_t f)
  */
 void run_proc(proc_stats_t *p_stats)
 {
-    if (DEBUG_MODE)
+    if (DEBUG_MODE && LOG_MODE)
     {
         std::cout << "CYCLE\tOPERATION\tINSTRUCTION" << std::endl;
     }
@@ -51,6 +51,10 @@ void run_proc(proc_stats_t *p_stats)
         cpu->fetch();
 
         cpu->update_state();
+    }
+    if (DEBUG_MODE && !LOG_MODE)
+    {
+        cpu->print_output();
     }
 }
 
@@ -71,7 +75,7 @@ Processor::Processor(uint64_t r, uint64_t k0, uint64_t k1, uint64_t k2, uint64_t
     : m_r(r), m_k0(k0), m_k1(k1), m_k2(k2), m_f(f), m_clock_cycle(0), m_next_tag(1)
 {
     m_RS.reserve(2 * (m_k0 + m_k1 + m_k2));
-    m_reg_file.resize(128, true);
+    m_reg_file.resize(128, reg_entry());
     m_fu_ready[0] = m_k0;
     m_fu_ready[1] = m_k1;
     m_fu_ready[2] = m_k2;
@@ -88,12 +92,12 @@ void Processor::fetch()
         std::shared_ptr<proc_inst_t> inst(new proc_inst_t);
         if (read_instruction(inst.get()))
         {
-            inst->fetch_cycle = m_clock_cycle;
             inst->tag = m_next_tag++;
             inst->current_stage = STAGE_FETCH;
 
             if (DEBUG_MODE)
             {
+                inst->fetch_cycle = m_clock_cycle;
                 m_instructions.push_back(inst);
             }
             m_fetch_queue.push(inst);
@@ -111,11 +115,12 @@ void Processor::dispatch()
     {
         auto inst = m_fetch_queue.front();
         m_fetch_queue.pop();
-        inst->dispatch_cycle = m_clock_cycle;
         inst->current_stage = STAGE_DISPATCH;
         m_dispatch_queue.push(inst);
+
         if (DEBUG_MODE)
         {
+            inst->dispatch_cycle = m_clock_cycle;
             if (LOG_MODE)
             {
                 std::cout << m_clock_cycle - 1 << "\tFETCHED\t" << inst->tag << std::endl;
@@ -131,13 +136,31 @@ void Processor::schedule()
     {
         auto inst = m_dispatch_queue.front();
         m_dispatch_queue.pop();
-        inst->schedule_cycle = m_clock_cycle;
         inst->current_stage = STAGE_SCHEDULE;
-        inst->src_ready[0] = (inst->src_reg[0] == -1 || m_reg_file[inst->src_reg[0]]);
-        inst->src_ready[1] = (inst->src_reg[1] == -1 || m_reg_file[inst->src_reg[1]]);
+
+        // read regfile and set src_ready flags
+        if (inst->src_reg[0] != -1)
+        {
+            inst->src_ready[0] = m_reg_file[inst->src_reg[0]];
+        }
+        else
+        {
+            inst->src_ready[0] = reg_entry();
+        }
+        if (inst->src_reg[1] != -1)
+        {
+            inst->src_ready[1] = m_reg_file[inst->src_reg[1]];
+        }
+        else
+        {
+            inst->src_ready[1] = reg_entry();
+        }
+
         m_RS.push_back(inst);
+
         if (DEBUG_MODE)
         {
+            inst->schedule_cycle = m_clock_cycle;
             if (LOG_MODE)
             {
                 std::cout << m_clock_cycle - 1 << "\tDISPATCHED\t" << inst->tag << std::endl;
@@ -166,7 +189,7 @@ void Processor::execute()
         }
 
         // check if instruction can be executed
-        bool reg_independent = (inst->src_ready[0] && inst->src_ready[1]);
+        bool reg_independent = (inst->src_ready[0].ready && inst->src_ready[1].ready);
         auto op = inst->op_code == -1 ? 1 : inst->op_code;
         bool fu_independent = (m_fu_ready[op] > 0);
         bool independent = fu_independent && reg_independent;
@@ -185,7 +208,8 @@ void Processor::execute()
             // mark dest reg as being written to (both in regfile and RS for later instructions)
             if (inst->dest_reg != -1)
             {
-                m_reg_file[inst->dest_reg] = false;
+                m_reg_file[inst->dest_reg].ready = false;
+                m_reg_file[inst->dest_reg].tag = inst->tag;
                 for (auto &rs_inst : m_RS)
                 {
                     // skip earlier instructions and those already executing
@@ -193,18 +217,19 @@ void Processor::execute()
                     {
                         if (rs_inst->src_reg[0] == inst->dest_reg)
                         {
-                            rs_inst->src_ready[0] = false;
+                            rs_inst->src_ready[0].ready = false;
+                            rs_inst->src_ready[0].tag = inst->tag;
                         }
                         if (rs_inst->src_reg[1] == inst->dest_reg)
                         {
-                            rs_inst->src_ready[1] = false;
+                            rs_inst->src_ready[1].ready = false;
+                            rs_inst->src_ready[1].tag = inst->tag;
                         }
                     }
                 }
             }
 
             // set execute cycle
-            inst->execute_cycle = m_clock_cycle;
             inst->current_stage = STAGE_EXECUTE;
 
             // move instruction to executing queue
@@ -212,6 +237,7 @@ void Processor::execute()
             m_executing.push_back(inst);
             if (DEBUG_MODE)
             {
+                inst->execute_cycle = m_clock_cycle;
                 if (LOG_MODE)
                 {
                     std::cout << m_clock_cycle - 1 << "\tSCHEDULED\t" << inst->tag << std::endl;
@@ -232,7 +258,7 @@ void Processor::complete()
 
         auto min_instr = *min_instr_iter;
 
-        if (DEBUG_MODE)
+        if (DEBUG_MODE && LOG_MODE)
         {
             std::cout << m_clock_cycle - 1 << "\tEXECUTED\t" << min_instr->tag << std::endl;
         }
@@ -260,7 +286,8 @@ void Processor::complete()
 
         if (instr->dest_reg != -1)
         {
-            m_reg_file[instr->dest_reg] = true;
+            m_reg_file[instr->dest_reg].ready = true;
+            m_reg_file[instr->dest_reg].tag = -1;
         }
 
         m_to_retire.push_back(instr);
@@ -279,8 +306,8 @@ bool Processor::retire()
 
     for (const auto &instr : m_to_retire)
     {
-        instr->retire_cycle = m_clock_cycle;
         instr->current_stage = STAGE_RETIRE;
+
         if (DEBUG_MODE)
         {
             if (LOG_MODE)
@@ -310,15 +337,22 @@ void Processor::update_state()
                 {
                     continue;
                 }
-                if (rs_instr->src_reg[0] == instr->dest_reg)
+                if (rs_instr->src_reg[0] == instr->dest_reg && rs_instr->src_ready[0].tag == instr->tag)
                 {
-                    rs_instr->src_ready[0] = true;
+                    rs_instr->src_ready[0].ready = true;
+                    rs_instr->src_ready[0].tag = -1;
                 }
-                if (rs_instr->src_reg[1] == instr->dest_reg)
+                if (rs_instr->src_reg[1] == instr->dest_reg && rs_instr->src_ready[1].tag == instr->tag)
                 {
-                    rs_instr->src_ready[1] = true;
+                    rs_instr->src_ready[1].ready = true;
+                    rs_instr->src_ready[1].tag = -1;
                 }
             }
+        }
+
+        if (DEBUG_MODE)
+        {
+            instr->retire_cycle = m_clock_cycle;
         }
     }
 
@@ -347,4 +381,19 @@ void Processor::update_state()
         }
     }
     m_to_delete.clear();
+}
+
+void Processor::print_output()
+{
+    std::cout << "INST\tFETCH\tDISP\tSCHED\tEXEC\tSTATE\n";
+    for (const auto &inst : m_instructions)
+    {
+        std::cout << inst->tag
+                  << "\t" << inst->fetch_cycle
+                  << "\t" << inst->dispatch_cycle
+                  << "\t" << inst->schedule_cycle
+                  << "\t" << inst->execute_cycle
+                  << "\t" << inst->retire_cycle
+                  << std::endl;
+    }
 }
