@@ -89,6 +89,14 @@ public:
     void update_state();
     void print_output();
 
+    inline uint64_t get_clock_cycle() const { return m_clock_cycle; }
+
+    // STATS
+    inline uint64_t get_total_retired() const { return m_total_retired; }
+    inline uint64_t get_total_fired() const { return m_total_fired; }
+    inline uint64_t get_max_disp_queue_size() const { return m_max_disp_queue_size; }
+    inline uint64_t get_cumulative_disp_queue_size() const { return m_cumulative_disp_queue_size; }
+
 private:
     uint64_t m_r, m_k0, m_k1, m_k2, m_f;
     uint64_t m_clock_cycle;
@@ -118,6 +126,12 @@ private:
     uint32_t m_fu_ready[3];
 
     uint32_t m_next_tag;
+
+    // STATS
+    uint64_t m_total_retired;
+    uint64_t m_total_fired;
+    uint64_t m_max_disp_queue_size;
+    uint64_t m_cumulative_disp_queue_size;
 };
 
 #endif /* PROCSIM_HPP */

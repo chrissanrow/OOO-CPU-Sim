@@ -5,7 +5,7 @@
 #include <iostream>
 
 static std::unique_ptr<Processor> cpu = nullptr;
-static bool DEBUG_MODE = true;
+static bool DEBUG_MODE = false;
 static bool LOG_MODE = false;
 
 /**
@@ -67,12 +67,20 @@ void run_proc(proc_stats_t *p_stats)
  */
 void complete_proc(proc_stats_t *p_stats)
 {
+    auto total_cycles = cpu->get_clock_cycle() - 2; // adjust for extra cycles in main loop
+    auto total_retired = cpu->get_total_retired();
+    p_stats->cycle_count = total_cycles;
+    p_stats->retired_instruction = total_retired;
+    p_stats->avg_inst_retired = (double)total_retired / (double)total_cycles;
+    p_stats->avg_inst_fired = (double)cpu->get_total_fired() / (double)total_cycles;
+    p_stats->avg_disp_size = (double)cpu->get_cumulative_disp_queue_size() / (double)total_cycles;
+    p_stats->max_disp_size = cpu->get_max_disp_queue_size();
 }
 
 // Processor implementation
 
 Processor::Processor(uint64_t r, uint64_t k0, uint64_t k1, uint64_t k2, uint64_t f)
-    : m_r(r), m_k0(k0), m_k1(k1), m_k2(k2), m_f(f), m_clock_cycle(0), m_next_tag(1)
+    : m_r(r), m_k0(k0), m_k1(k1), m_k2(k2), m_f(f), m_clock_cycle(0), m_next_tag(1), m_total_retired(0), m_total_fired(0), m_max_disp_queue_size(0), m_cumulative_disp_queue_size(0)
 {
     m_RS.reserve(2 * (m_k0 + m_k1 + m_k2));
     m_reg_file.resize(128, reg_entry());
@@ -127,6 +135,9 @@ void Processor::dispatch()
             }
         }
     }
+
+    m_max_disp_queue_size = std::max(m_max_disp_queue_size, (uint64_t)m_dispatch_queue.size());
+    m_cumulative_disp_queue_size += m_dispatch_queue.size();
 }
 
 void Processor::schedule()
@@ -226,6 +237,7 @@ void Processor::execute()
                     std::cout << m_clock_cycle - 1 << "\tSCHEDULED\t" << inst->tag << std::endl;
                 }
             }
+            m_total_fired++;
         }
     }
 }
@@ -303,6 +315,7 @@ bool Processor::retire()
             }
         }
         m_to_delete.push_back(instr);
+        m_total_retired++;
     }
 
     m_to_retire.clear();
@@ -383,4 +396,5 @@ void Processor::print_output()
                   << "\t" << inst->retire_cycle
                   << std::endl;
     }
+    std::cout << std::endl;
 }
