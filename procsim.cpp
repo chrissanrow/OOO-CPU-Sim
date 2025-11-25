@@ -1,7 +1,9 @@
 #include "procsim.hpp"
 
 #include <memory>
+#include <algorithm>
 #include <iostream>
+
 static std::unique_ptr<Processor> cpu = nullptr;
 static bool DEBUG_MODE = true;
 static bool LOG_MODE = true;
@@ -38,16 +40,17 @@ void run_proc(proc_stats_t *p_stats)
     while (true)
     {
         cpu->inc_clock_cycle();
-        /*
-        cpu->retire();
-        */
-        if (!cpu->execute())
+        if (!cpu->retire())
         {
             break;
         }
+        cpu->complete();
+        cpu->execute();
         cpu->schedule();
         cpu->dispatch();
         cpu->fetch();
+
+        cpu->update_state();
     }
 }
 
@@ -119,18 +122,19 @@ void Processor::dispatch()
             }
         }
     }
-    return;
 }
 
 void Processor::schedule()
 {
     // schedule as many instructions as possible or until RS is full
-    while (!m_dispatch_queue.empty() && m_RS.size() < 2 * (m_k0 + m_k1 + m_k2))
+    while (!m_dispatch_queue.empty() && (m_RS.size() < 2 * (m_k0 + m_k1 + m_k2)))
     {
         auto inst = m_dispatch_queue.front();
         m_dispatch_queue.pop();
         inst->schedule_cycle = m_clock_cycle;
         inst->current_stage = STAGE_SCHEDULE;
+        inst->src_ready[0] = (inst->src_reg[0] == -1 || m_reg_file[inst->src_reg[0]]);
+        inst->src_ready[1] = (inst->src_reg[1] == -1 || m_reg_file[inst->src_reg[1]]);
         m_RS.push_back(inst);
         if (DEBUG_MODE)
         {
@@ -142,34 +146,29 @@ void Processor::schedule()
     }
 }
 
-bool Processor::execute()
+void Processor::execute()
 {
-    // TODO: remove early exit once retire is implemented
-
-    if (m_RS.size() == m_executing.size() && m_clock_cycle > 3)
-    {
-        return false;
-    }
-
+    // mark independent instructions (not already in EXECUTE stage) as ready to fire
     // traverse RS (tag ascending order)
     // find as many instructions to execute as possible (limited by FU/data deps)
     for (const auto &inst : m_RS)
     {
         // exit early if all FU are busy
-        if (!m_fu_ready[0] && !m_fu_ready[1] && !m_fu_ready[2])
+        if ((m_fu_ready[0] == 0) && (m_fu_ready[1] == 0) && (m_fu_ready[2] == 0))
         {
             break;
         }
 
-        // skip over if already executing
-        if (inst->current_stage == STAGE_EXECUTE)
+        // skip over if already executing/retired
+        if (inst->current_stage != STAGE_SCHEDULE)
         {
             continue;
         }
 
         // check if instruction can be executed
-        bool reg_independent = (inst->src_reg[0] == -1 || m_reg_file[inst->src_reg[0]]) && (inst->src_reg[1] == -1 || m_reg_file[inst->src_reg[1]]);
-        bool fu_independent = inst->op_code != -1 && (m_fu_ready[inst->op_code] > 0);
+        bool reg_independent = (inst->src_ready[0] && inst->src_ready[1]);
+        auto op = inst->op_code == -1 ? 1 : inst->op_code;
+        bool fu_independent = (m_fu_ready[op] > 0);
         bool independent = fu_independent && reg_independent;
         if (independent)
         {
@@ -183,10 +182,25 @@ bool Processor::execute()
                 m_fu_ready[1]--; // default to k1 FU
             }
 
-            // mark dest reg as being written to
+            // mark dest reg as being written to (both in regfile and RS for later instructions)
             if (inst->dest_reg != -1)
             {
                 m_reg_file[inst->dest_reg] = false;
+                for (auto &rs_inst : m_RS)
+                {
+                    // skip earlier instructions and those already executing
+                    if (rs_inst->tag > inst->tag && rs_inst->current_stage == STAGE_SCHEDULE)
+                    {
+                        if (rs_inst->src_reg[0] == inst->dest_reg)
+                        {
+                            rs_inst->src_ready[0] = false;
+                        }
+                        if (rs_inst->src_reg[1] == inst->dest_reg)
+                        {
+                            rs_inst->src_ready[1] = false;
+                        }
+                    }
+                }
             }
 
             // set execute cycle
@@ -195,7 +209,7 @@ bool Processor::execute()
 
             // move instruction to executing queue
             // don't remove from RS until instruction is retired
-            m_executing.push(inst);
+            m_executing.push_back(inst);
             if (DEBUG_MODE)
             {
                 if (LOG_MODE)
@@ -205,6 +219,132 @@ bool Processor::execute()
             }
         }
     }
+}
+
+void Processor::complete()
+{
+    // complete instructions in tag order
+    while (!m_executing.empty())
+    {
+        // complete the instruction with the lowest tag in the executing queue
+        auto min_instr_iter = std::min_element(m_executing.begin(), m_executing.end(), [](const std::shared_ptr<proc_inst_t> &a, const std::shared_ptr<proc_inst_t> &b)
+                                               { return a->tag < b->tag; });
+
+        auto min_instr = *min_instr_iter;
+
+        if (DEBUG_MODE)
+        {
+            std::cout << m_clock_cycle - 1 << "\tEXECUTED\t" << min_instr->tag << std::endl;
+        }
+
+        // add to completed list and remove from executing
+        m_completed.push_back(min_instr);
+        m_executing.erase(min_instr_iter);
+    }
+
+    uint32_t free_result_buses = m_r;
+    // free resources for as many completed instructions as possible (free result buses)
+    while (free_result_buses > 0 && !m_completed.empty())
+    {
+        auto instr = m_completed.front();
+        m_completed.pop_front();
+        // mark FU and dest reg as free
+        if (instr->op_code != -1)
+        {
+            m_fu_ready[instr->op_code]++;
+        }
+        else
+        {
+            m_fu_ready[1]++; // default to k1 FU
+        }
+
+        if (instr->dest_reg != -1)
+        {
+            m_reg_file[instr->dest_reg] = true;
+        }
+
+        m_to_retire.push_back(instr);
+
+        free_result_buses--;
+    }
+}
+
+bool Processor::retire()
+{
+    // TODO: make more robust exit condition
+    if (m_to_retire.empty() && m_fetch_queue.empty() && m_dispatch_queue.empty() && m_RS.empty() && m_executing.empty() && m_completed.empty() && m_clock_cycle > 1)
+    {
+        return false;
+    }
+
+    for (const auto &instr : m_to_retire)
+    {
+        instr->retire_cycle = m_clock_cycle;
+        instr->current_stage = STAGE_RETIRE;
+        if (DEBUG_MODE)
+        {
+            if (LOG_MODE)
+            {
+                std::cout << m_clock_cycle - 1 << "\tSTATE UPDATE\t" << instr->tag << std::endl;
+            }
+        }
+        m_to_delete.push_back(instr);
+    }
+
+    m_to_retire.clear();
 
     return true;
+}
+
+void Processor::update_state()
+{
+    for (const auto &instr : m_to_retire)
+    {
+        // forward completion of dest reg to RS
+        if (instr->dest_reg != -1)
+        {
+            for (auto &rs_instr : m_RS)
+            {
+                // skip earlier instructions and those already executing
+                if (rs_instr->tag <= instr->tag || rs_instr->current_stage == STAGE_EXECUTE)
+                {
+                    continue;
+                }
+                if (rs_instr->src_reg[0] == instr->dest_reg)
+                {
+                    rs_instr->src_ready[0] = true;
+                }
+                if (rs_instr->src_reg[1] == instr->dest_reg)
+                {
+                    rs_instr->src_ready[1] = true;
+                }
+            }
+        }
+    }
+
+    /*
+    // TODO: unsure if instructions should be deleted after completion or once they get sent to result bus
+    // remove completed instructions from RS
+    for (const auto &instr : m_completed)
+    {
+        auto rs_iter = std::find_if(m_RS.begin(), m_RS.end(), [&](const std::shared_ptr<proc_inst_t> &a)
+                                    { return a->tag == instr->tag; });
+        if (rs_iter != m_RS.end())
+        {
+            m_RS.erase(rs_iter);
+        }
+    }
+    */
+
+    // remove instructions that were retired this cycle from RS
+    for (const auto &instr : m_to_delete)
+    {
+        auto rs_iter = std::find_if(m_RS.begin(), m_RS.end(), [&](const std::shared_ptr<proc_inst_t> &a)
+                                    { return a->tag == instr->tag; });
+        if (rs_iter != m_RS.end())
+        {
+            m_RS.erase(rs_iter);
+        }
+    }
+    m_to_delete.clear();
 }

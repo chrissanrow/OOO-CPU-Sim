@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <vector>
 #include <queue>
+#include <deque>
 #include <memory>
 
 #define DEFAULT_K0 1
@@ -37,6 +38,8 @@ typedef struct _proc_inst_t
     uint32_t retire_cycle;
     stage current_stage;
 
+    bool src_ready[2] = {false, false};
+
     // You may introduce other fields as needed
 
 } proc_inst_t;
@@ -65,22 +68,38 @@ public:
 
     inline void inc_clock_cycle() { m_clock_cycle++; }
 
-    // TODO: change fetch back to void
+    // TODO: ensure all are void
     void fetch();
     void dispatch();
     void schedule();
-    bool execute();
-    void retire();
+    void execute();
+    void complete();
+    bool retire();
+    // responsible for forwarding and deleting completed instructions to RS (end of half-cycle)
+    void update_state();
 
 private:
     uint64_t m_r, m_k0, m_k1, m_k2, m_f;
     uint64_t m_clock_cycle;
 
-    std::vector<std::shared_ptr<proc_inst_t>> m_instructions; // Only for debug mode
+    // only for debug mode
+    std::vector<std::shared_ptr<proc_inst_t>> m_instructions;
+    // m_f instructions are fetched into this queue per cycle
     std::queue<std::shared_ptr<proc_inst_t>> m_fetch_queue;
+    // all fetched instructions are dispatched into this queue
     std::queue<std::shared_ptr<proc_inst_t>> m_dispatch_queue;
+    // reservation station
     std::vector<std::shared_ptr<proc_inst_t>> m_RS;
-    std::queue<std::shared_ptr<proc_inst_t>> m_executing;
+    // instructions currently executing
+    std::vector<std::shared_ptr<proc_inst_t>> m_executing;
+    // completed instructions waiting for their resources to be freed
+    std::deque<std::shared_ptr<proc_inst_t>> m_completed;
+    // completed instructions ready to be retired
+    std::vector<std::shared_ptr<proc_inst_t>> m_to_retire;
+    // completed instructions ready to be forwarded to RS (end of half-cycle)
+    std::vector<std::shared_ptr<proc_inst_t>> m_to_forward;
+    // retired instructions ready to be deleted from RS (end of half-cycle)
+    std::vector<std::shared_ptr<proc_inst_t>> m_to_delete;
 
     // denotes whether each physical register is free
     std::vector<bool> m_reg_file;
